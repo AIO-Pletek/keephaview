@@ -1,0 +1,16 @@
+# venv
+.venv/
+*.pyc
+__pycache__/
+
+# runtime artifacts
+logs/*.log
+*.db
+
+# editor/OS
+.DS_Store
+.idea/
+.vscode/
+
+# test scratch
+/tmp/

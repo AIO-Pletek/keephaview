@@ -1,0 +1,575 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>KeephaView — HAProxy + Keepalived</title>
+<script src="/vendor/echarts.min.js"></script>
+<style>
+:root{
+  --bg:#070b14; --card:rgba(255,255,255,.035); --card-hover:rgba(255,255,255,.055);
+  --border:rgba(255,255,255,.08); --border-hi:rgba(255,255,255,.14);
+  --t1:#e8eef9; --t2:#93a0b8; --t3:#5b6780;
+  --cyan:#22d3ee; --violet:#a78bfa; --green:#34d399; --amber:#fbbf24; --red:#f87171; --blue:#60a5fa;
+  --radius:16px;
+}
+*{margin:0;padding:0;box-sizing:border-box}
+html{scrollbar-color:#2a3550 #0a0f1c}
+body{
+  background:var(--bg); color:var(--t1);
+  font-family:'Inter',-apple-system,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;
+  font-size:14px; line-height:1.5; min-height:100vh; overflow-x:hidden;
+}
+.bg-glow{position:fixed;inset:0;z-index:0;pointer-events:none;
+  background:
+    radial-gradient(600px 400px at 12% -5%, rgba(34,211,238,.10), transparent 60%),
+    radial-gradient(700px 500px at 88% 8%, rgba(167,139,250,.10), transparent 60%),
+    radial-gradient(900px 600px at 50% 115%, rgba(96,165,250,.07), transparent 60%);
+}
+.wrap{position:relative;z-index:1;max-width:1500px;margin:0 auto;padding:18px 22px 40px}
+
+/* ---------- header ---------- */
+header{display:flex;align-items:center;gap:14px;flex-wrap:wrap;padding:10px 0 18px}
+.logo{display:flex;align-items:center;gap:10px;font-weight:700;font-size:17px;letter-spacing:.4px}
+.logo .mark{width:34px;height:34px;border-radius:10px;display:grid;place-items:center;
+  background:linear-gradient(135deg,rgba(34,211,238,.25),rgba(167,139,250,.25));
+  border:1px solid var(--border-hi);font-size:16px;box-shadow:0 0 24px rgba(34,211,238,.25)}
+.logo small{display:block;font-size:10.5px;font-weight:500;color:var(--t3);letter-spacing:.6px;text-transform:uppercase}
+.chip{display:flex;align-items:center;gap:7px;padding:6px 12px;border-radius:999px;
+  background:var(--card);border:1px solid var(--border);font-size:12px;color:var(--t2);font-weight:500}
+.chip b{color:var(--t1);font-weight:600}
+.dot{width:8px;height:8px;border-radius:50%;flex:none}
+.dot.ok{background:var(--green);box-shadow:0 0 8px rgba(52,211,153,.8)}
+.dot.warn{background:var(--amber);box-shadow:0 0 8px rgba(251,191,36,.8)}
+.dot.err{background:var(--red);box-shadow:0 0 8px rgba(248,113,113,.8)}
+.dot.off{background:#475569}
+.spacer{flex:1}
+#clock{font-variant-numeric:tabular-nums;color:var(--t3);font-size:12px}
+.vip-chip{background:linear-gradient(135deg,rgba(52,211,153,.14),rgba(34,211,238,.14));border-color:rgba(52,211,153,.3)}
+
+/* ---------- cards ---------- */
+.card{background:var(--card);border:1px solid var(--border);border-radius:var(--radius);
+  backdrop-filter:blur(14px);padding:16px 18px;transition:border-color .2s}
+.card:hover{border-color:var(--border-hi)}
+.card h3{font-size:11px;font-weight:600;letter-spacing:1.1px;text-transform:uppercase;
+  color:var(--t3);margin-bottom:12px;display:flex;align-items:center;justify-content:space-between}
+.card h3 .tag{font-size:10px;letter-spacing:.4px;color:var(--t3);background:rgba(255,255,255,.05);
+  padding:2px 8px;border-radius:999px;text-transform:none;font-weight:500}
+
+/* KPI row */
+.kpis{display:grid;grid-template-columns:repeat(8,1fr);gap:12px;margin-bottom:14px}
+.kpi{background:var(--card);border:1px solid var(--border);border-radius:14px;padding:13px 15px;
+  backdrop-filter:blur(14px);position:relative;overflow:hidden}
+.kpi::before{content:'';position:absolute;top:0;left:0;right:0;height:2px;
+  background:linear-gradient(90deg,transparent,var(--kpi-c,var(--cyan)),transparent);opacity:.7}
+.kpi .lbl{font-size:10.5px;font-weight:600;letter-spacing:.9px;text-transform:uppercase;color:var(--t3)}
+.kpi .val{font-size:22px;font-weight:700;margin-top:4px;font-variant-numeric:tabular-nums;letter-spacing:-.3px}
+.kpi .sub{font-size:11px;color:var(--t3);margin-top:2px;font-variant-numeric:tabular-nums}
+
+/* grid layout */
+.g2{display:grid;grid-template-columns:1fr 1fr;gap:14px;margin-bottom:14px}
+.g3{display:grid;grid-template-columns:1fr 1fr 1fr;gap:14px;margin-bottom:14px}
+.chart{height:230px}
+.chart-lg{height:260px}
+
+/* ---------- keepalived panel ---------- */
+.kv-grid{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.kv-cell{background:rgba(255,255,255,.03);border:1px solid rgba(255,255,255,.06);border-radius:10px;padding:10px 12px}
+.kv-cell .k{font-size:10px;letter-spacing:.8px;text-transform:uppercase;color:var(--t3);font-weight:600}
+.kv-cell .v{font-size:14px;font-weight:600;margin-top:3px;font-variant-numeric:tabular-nums;word-break:break-all}
+.kv-state{display:flex;align-items:center;gap:8px;font-size:15px;font-weight:700}
+.kv-state .pill{padding:3px 10px;border-radius:8px;font-size:12px;font-weight:700;letter-spacing:.5px}
+.pill.master{background:rgba(52,211,153,.15);color:var(--green);border:1px solid rgba(52,211,153,.35)}
+.pill.backup{background:rgba(96,165,250,.12);color:var(--blue);border:1px solid rgba(96,165,250,.3)}
+.pill.demoted{background:rgba(251,191,36,.13);color:var(--amber);border:1px solid rgba(251,191,36,.35)}
+.pill.down{background:rgba(248,113,113,.13);color:var(--red);border:1px solid rgba(248,113,113,.35)}
+.kv-inst{margin-top:12px;display:flex;flex-direction:column;gap:8px}
+.kv-inst-row{display:flex;align-items:center;gap:10px;padding:9px 12px;border-radius:10px;
+  background:rgba(255,255,255,.03);border:1px solid rgba(255,255,255,.06);flex-wrap:wrap}
+.kv-inst-row .nm{font-weight:700;font-size:13px}
+.kv-inst-row .meta{font-size:11px;color:var(--t3);font-variant-numeric:tabular-nums}
+.kv-inst-row .meta b{color:var(--t2);font-weight:600}
+
+/* ---------- servers table ---------- */
+.tbl-wrap{overflow-x:auto;margin-top:4px}
+table{width:100%;border-collapse:collapse;font-size:12.5px;font-variant-numeric:tabular-nums}
+th{font-size:10.5px;text-transform:uppercase;letter-spacing:.8px;color:var(--t3);font-weight:600;
+  text-align:left;padding:8px 10px;border-bottom:1px solid var(--border);white-space:nowrap}
+td{padding:8px 10px;border-bottom:1px solid rgba(255,255,255,.04);white-space:nowrap;color:var(--t2)}
+tr:hover td{background:rgba(255,255,255,.025)}
+tr.srv-up td:first-child{box-shadow:inset 3px 0 0 rgba(52,211,153,.7)}
+tr.srv-down td:first-child{box-shadow:inset 3px 0 0 rgba(248,113,113,.85)}
+tr.srv-warn td:first-child{box-shadow:inset 3px 0 0 rgba(251,191,36,.7)}
+tr.srv-plain td:first-child{box-shadow:inset 3px 0 0 rgba(71,85,105,.6)}
+.status-pill{display:inline-flex;align-items:center;gap:6px;font-weight:600;padding:2px 9px;border-radius:999px;font-size:11px}
+.status-pill.ok{background:rgba(52,211,153,.12);color:var(--green)}
+.status-pill.down{background:rgba(248,113,113,.13);color:var(--red)}
+.status-pill.warn{background:rgba(251,191,36,.12);color:var(--amber)}
+.status-pill.idle{background:rgba(100,116,139,.15);color:#94a3b8}
+.checkcell{font-size:11.5px;color:var(--t2)}
+.checkcell .ms{color:var(--cyan);font-weight:600}
+.checkcell .msg{color:var(--t3);font-style:italic}
+.pxhead{background:rgba(255,255,255,.045)!important}
+.pxhead td{font-weight:700;color:var(--t1);font-size:12.5px;padding:9px 10px}
+.pxhead .pstats{color:var(--t3);font-weight:500;font-size:11px;margin-left:10px}
+.pxbadge{font-size:10px;padding:2px 8px;border-radius:6px;background:rgba(34,211,238,.12);
+  color:var(--cyan);border:1px solid rgba(34,211,238,.25);font-weight:600;margin-left:8px}
+.pxbadge.be{background:rgba(167,139,250,.12);color:var(--violet);border-color:rgba(167,139,250,.3)}
+.mono{font-family:'JetBrains Mono',ui-monospace,'SF Mono',Menlo,monospace;font-size:12px}
+
+/* ---------- logs ---------- */
+.logtabs{display:flex;gap:8px;margin-bottom:10px;align-items:center;flex-wrap:wrap}
+.logtab{padding:7px 16px;border-radius:10px;font-size:12.5px;font-weight:600;cursor:pointer;
+  background:var(--card);border:1px solid var(--border);color:var(--t2);transition:all .15s}
+.logtab.active{background:linear-gradient(135deg,rgba(34,211,238,.14),rgba(167,139,250,.14));
+  border-color:rgba(34,211,238,.35);color:var(--t1)}
+.logtab .n{margin-left:6px;font-size:10.5px;color:var(--t3);font-weight:500}
+.logctl{margin-left:auto;display:flex;gap:8px;align-items:center}
+.logctl input{background:rgba(255,255,255,.05);border:1px solid var(--border);border-radius:9px;
+  padding:6px 12px;color:var(--t1);font-size:12px;width:170px;outline:none;font-family:inherit}
+.logctl input:focus{border-color:rgba(34,211,238,.4)}
+.logctl .btn{padding:6px 12px;border-radius:9px;font-size:12px;font-weight:600;cursor:pointer;
+  background:var(--card);border:1px solid var(--border);color:var(--t2)}
+.logctl .btn:hover{color:var(--t1);border-color:var(--border-hi)}
+.logctl .btn.live{color:var(--green);border-color:rgba(52,211,153,.35);background:rgba(52,211,153,.08)}
+.logctl .btn.live::before{content:'';display:inline-block;width:6px;height:6px;border-radius:50%;
+  background:var(--green);margin-right:6px;box-shadow:0 0 6px rgba(52,211,153,.9);animation:blink 1.6s infinite}
+@keyframes blink{50%{opacity:.35}}
+.logbox{background:#05080f;border:1px solid rgba(255,255,255,.07);border-radius:12px;
+  height:340px;overflow-y:auto;padding:10px 4px;font-family:'JetBrains Mono',ui-monospace,'SF Mono',Menlo,monospace;
+  font-size:11.5px;line-height:1.65;scroll-behavior:smooth}
+.logbox .ln{padding:1px 10px;white-space:pre-wrap;word-break:break-all;color:#7c8aa5;border-left:2px solid transparent}
+.logbox .ln:hover{background:rgba(255,255,255,.03)}
+.logbox .ln.crit{color:#fca5a5;border-left-color:var(--red);background:rgba(248,113,113,.05)}
+.logbox .ln.err{color:#fdba74;border-left-color:var(--amber);background:rgba(251,191,36,.04)}
+.logbox .ln.warn{color:#fde68a}
+.logbox .ln.ok{color:#6ee7b7}
+.logbox .ln.info{color:#7dd3fc}
+.logbox .ln.dim{color:#5b6780}
+.logmeta{font-size:11px;color:var(--t3);margin-top:8px;display:flex;gap:14px;flex-wrap:wrap}
+
+/* ---------- config ---------- */
+details.cfg{margin-top:14px}
+details.cfg summary{cursor:pointer;font-size:12px;font-weight:600;color:var(--t3);letter-spacing:.8px;
+  text-transform:uppercase;padding:10px 2px;user-select:none}
+details.cfg summary:hover{color:var(--t2)}
+.cgrid{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin-top:12px}
+.cbox{background:rgba(255,255,255,.03);border:1px solid rgba(255,255,255,.06);border-radius:10px;padding:12px 14px}
+.cbox .t{font-size:10.5px;font-weight:700;letter-spacing:.8px;text-transform:uppercase;color:var(--cyan);margin-bottom:8px}
+.cbox .t.v{color:var(--violet)} .cbox .t.g{color:var(--green)}
+.crow{display:flex;justify-content:space-between;gap:10px;font-size:12px;padding:3.5px 0;color:var(--t2);font-variant-numeric:tabular-nums}
+.crow b{color:var(--t1);font-weight:600;text-align:right;word-break:break-all}
+footer{margin-top:26px;text-align:center;color:var(--t3);font-size:11px;letter-spacing:.4px}
+@media(max-width:1200px){.kpis{grid-template-columns:repeat(4,1fr)}.g3{grid-template-columns:1fr}.g2{grid-template-columns:1fr}.cgrid{grid-template-columns:1fr}}
+</style>
+</head>
+<body>
+<div class="bg-glow"></div>
+<div class="wrap">
+
+<header>
+  <div class="logo">
+    <div class="mark">⌁</div>
+    <div>HA-COMMAND<small>haproxy · keepalived console</small></div>
+  </div>
+  <div class="chip" id="chip-host"><span class="dot off"></span><b>host</b></div>
+  <div class="chip vip-chip" id="chip-vip" style="display:none"><span class="dot off"></span><b>VIP</b></div>
+  <div class="chip" id="chip-haproxy" style="display:none"><span class="dot off"></span><b>haproxy</b></div>
+  <div class="chip" id="chip-kv" style="display:none"><span class="dot off"></span><b>keepalived</b></div>
+  <div class="spacer"></div>
+  <div id="clock"></div>
+</header>
+
+<section class="kpis">
+  <div class="kpi" style="--kpi-c:#22d3ee"><div class="lbl">Requests / s</div><div class="val" id="k-rps">—</div><div class="sub" id="k-rps-sub"></div></div>
+  <div class="kpi" style="--kpi-c:#a78bfa"><div class="lbl">Inbound</div><div class="val" id="k-in">—</div><div class="sub">throughput</div></div>
+  <div class="kpi" style="--kpi-c:#60a5fa"><div class="lbl">Outbound</div><div class="val" id="k-out">—</div><div class="sub">throughput</div></div>
+  <div class="kpi" style="--kpi-c:#34d399"><div class="lbl">Sessions</div><div class="val" id="k-scur">—</div><div class="sub" id="k-scur-sub"></div></div>
+  <div class="kpi" style="--kpi-c:#fbbf24"><div class="lbl">Queued</div><div class="val" id="k-q">—</div><div class="sub">waiting in queue</div></div>
+  <div class="kpi" style="--kpi-c:#f87171"><div class="lbl">Errors / s</div><div class="val" id="k-err">—</div><div class="sub" id="k-err-sub"></div></div>
+  <div class="kpi" style="--kpi-c:#34d399"><div class="lbl">Backends</div><div class="val" id="k-be">—</div><div class="sub" id="k-be-sub">up / total</div></div>
+  <div class="kpi" style="--kpi-c:#a78bfa"><div class="lbl">Keepalived</div><div class="val" id="k-kv" style="font-size:17px;padding-top:3px">—</div><div class="sub" id="k-kv-sub"></div></div>
+</section>
+
+<section class="g2">
+  <div class="card"><h3>Traffic <span class="tag">in / out · bps</span></h3><div id="ch-traffic" class="chart-lg"></div></div>
+  <div class="card"><h3>Request Rate <span class="tag">rps · queued</span></h3><div id="ch-rps" class="chart-lg"></div></div>
+</section>
+
+<section class="g3">
+  <div class="card"><h3>Sessions <span class="tag">active</span></h3><div id="ch-sess" class="chart"></div></div>
+  <div class="card"><h3>Backend Health <span class="tag">up / total</span></h3><div id="ch-health" class="chart"></div></div>
+  <div class="card"><h3>Latency <span class="tag">resp · total · ms</span></h3><div id="ch-lat" class="chart"></div></div>
+</section>
+
+<section class="g2">
+  <div class="card"><h3>Error Breakdown <span class="tag">econ / eresp / eint · per s</span></h3><div id="ch-err" class="chart"></div></div>
+  <div class="card"><h3>Keepalived · VRRP <span class="tag" id="kv-tag">—</span></h3>
+    <div id="kv-body"><div style="color:var(--t3);font-size:12px">Memuat…</div></div>
+  </div>
+</section>
+
+<section class="card" style="margin-bottom:14px">
+  <h3>Live Servers &amp; Healthcheck <span class="tag" id="live-tag">auto-refresh 5s</span></h3>
+  <div class="tbl-wrap"><table id="srv-table">
+    <thead><tr>
+      <th>Server</th><th>Status</th><th>Healthcheck</th><th>Weight</th>
+      <th>Sess.</th><th>In</th><th>Out</th><th>Down</th><th>Last Check</th>
+    </tr></thead>
+    <tbody id="srv-tbody"><tr><td colspan="9" style="color:var(--t3)">Memuat snapshot…</td></tr></tbody>
+  </table></div>
+</section>
+
+<section class="card" style="margin-bottom:14px">
+  <h3>Logs <span class="tag" id="log-src-tag">live stream</span></h3>
+  <div class="logtabs">
+    <div class="logtab active" data-src="haproxy">HAProxy <span class="n" id="n-haproxy"></span></div>
+    <div class="logtab" data-src="keepalived">Keepalived <span class="n" id="n-keepalived"></span></div>
+    <div class="logctl">
+      <input id="log-filter" type="text" placeholder="filter… (mis: WARN, L7, MASTER)">
+      <div class="btn live" id="btn-pause">LIVE</div>
+    </div>
+  </div>
+  <div class="logbox" id="logbox"></div>
+  <div class="logmeta" id="logmeta"></div>
+</section>
+
+<details class="cfg">
+  <summary>Config Inspector — haproxy.cfg &amp; keepalived.conf</summary>
+  <div id="cfg-body" class="cgrid" style="grid-column:1/-1"><div style="color:var(--t3);font-size:12px">Memuat…</div></div>
+</details>
+
+<footer>KeephaView v1.0 · polled every 5s · metrics retained 7d · no data leaves this host</footer>
+</div>
+
+<script>
+"use strict";
+const $ = id => document.getElementById(id);
+const charts = {};
+let currentSource = "haproxy";
+let logPaused = false;
+let logFilter = "";
+const MAX_LOG_LINES = 600;
+
+/* ---------------- helpers ---------------- */
+function hbytes(bps){
+  if(bps==null||isNaN(bps)) return "—";
+  if(bps<1024) return bps.toFixed(0)+" B/s";
+  if(bps<1048576) return (bps/1024).toFixed(1)+" KB/s";
+  if(bps<1073741824) return (bps/1048576).toFixed(2)+" MB/s";
+  return (bps/1073741824).toFixed(2)+" GB/s";
+}
+function hnum(n){
+  if(n==null||isNaN(n)) return "—";
+  if(Math.abs(n)>=1e9) return (n/1e9).toFixed(2)+"B";
+  if(Math.abs(n)>=1e6) return (n/1e6).toFixed(2)+"M";
+  if(Math.abs(n)>=1e3) return (n/1e3).toFixed(1)+"k";
+  return String(Math.round(n*10)/10);
+}
+function hms(ms){ if(ms==null||isNaN(ms)) return "—"; if(ms<1) return ms.toFixed(2)+" ms"; if(ms<1000) return ms.toFixed(1)+" ms"; return (ms/1000).toFixed(2)+" s"; }
+function hup(s){
+  if(s==null) return "—";
+  const d=Math.floor(s/86400),h=Math.floor(s%86400/3600),m=Math.floor(s%3600/60);
+  if(d>0) return d+"d "+h+"h";
+  if(h>0) return h+"h "+m+"m";
+  return m+"m "+Math.floor(s%60)+"s";
+}
+function esc(s){ return String(s??"").replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c])); }
+
+/* ---------------- chart base ---------------- */
+const AXIS = {
+  axisLine:{lineStyle:{color:"rgba(255,255,255,.10)"}},
+  axisLabel:{color:"#5b6780",fontSize:10},
+  splitLine:{show:false}
+};
+function mkChart(id){
+  const el = $(id);
+  const c = echarts.init(el,null,{renderer:"canvas"});
+  charts[id]=c;
+  return c;
+}
+const baseOpt = (yFmt)=>({
+  backgroundColor:"transparent",
+  grid:{left:6,right:10,top:26,bottom:4,containLabel:true},
+  tooltip:{trigger:"axis",backgroundColor:"rgba(10,15,28,.94)",borderColor:"rgba(255,255,255,.1)",
+    textStyle:{color:"#dbe4f5",fontSize:11},axisPointer:{lineStyle:{color:"rgba(255,255,255,.15)"}},
+    valueFormatter:v=>yFmt?yFmt(v):v},
+  xAxis:Object.assign({type:"time"},AXIS),
+  yAxis:Object.assign({type:"value"},AXIS,{splitLine:{show:true,lineStyle:{color:"rgba(255,255,255,.055)"}}}),
+  animation:false
+});
+const grad = (c1,c2)=>({type:"linear",x:0,y:0,x2:0,y2:1,colorStops:[{offset:0,color:c1},{offset:1,color:c2}]});
+function lineSeries(name,data,color,{fill=true,area=true,width=2}={}){
+  return {
+    name, type:"line", data, smooth:.35, symbol:"circle", symbolSize:5, showSymbol:false,
+    lineStyle:{width, color, shadowBlur: fill?8:0, shadowColor:fill?color+"55":"transparent"},
+    areaStyle: area?{color:grad(fill?color+"33":"transparent", color+"05")}:undefined,
+    itemStyle:{color}, emphasis:{focus:"series"}
+  };
+}
+function setSeries(chartId, names, colors, pts, opt={}){
+  const c = charts[chartId]; if(!c) return;
+  const o = baseOpt(opt.fmt);
+  o.series = names.map((n,i)=>lineSeries(n, pts.map(p=>[p[0], p[i+1]]), colors[i], opt));
+  o.legend = opt.legend?{show:true,top:0,right:0,itemWidth:12,itemHeight:8,textStyle:{color:"#5b6780",fontSize:10},icon:"roundRect"}:undefined;
+  o.tooltip.valueFormatter = opt.fmt?o.tooltip.valueFormatter:o.tooltip.valueFormatter;
+  c.setOption(o,true);
+}
+
+Object.keys(["ch-traffic","ch-rps","ch-sess","ch-health","ch-lat","ch-err"]).forEach(id=>{
+  mkChart(id);
+});
+window.addEventListener("resize",()=>Object.values(charts).forEach(c=>c.resize()));
+
+/* ---------------- header clock ---------------- */
+setInterval(()=>{ $("clock").textContent = new Date().toLocaleString("en-ID",{hour12:false}); },1000);
+
+/* ---------------- API polling ---------------- */
+async function jget(url){
+  try{ const r = await fetch(url); return await r.json(); }catch(e){ return null; }
+}
+
+async function pollStatus(){
+  const s = await jget("/api/status"); if(!s) return;
+  const h = s.host||{}, ha = s.haproxy||{}, kv = s.keepalived||{};
+  // host chip
+  const hostChip = $("chip-host");
+  hostChip.innerHTML = `<span class="dot ${ha.up?"ok":"off"}"></span><b>${esc(h.hostname||"—")}</b><span style="color:var(--t3)">${esc(h.ip||"")}</span>`;
+  // haproxy chip
+  const hc = $("chip-haproxy");
+  hc.style.display="flex";
+  hc.innerHTML = `<span class="dot ${ha.up?"ok":"err"}"></span>haproxy <b>${esc(ha.version||"?")}</b><span style="color:var(--t3)">up ${hup(ha.uptime_s)} · fd ${esc(ha.fd||"")}</span>`;
+  // keepalived chip + VIP
+  const kvRunning = !!kv.running;
+  const inst = (kv.instances||[])[0]||{};
+  const kc = $("chip-kv");
+  kc.style.display="flex";
+  const live = inst.live_state||"";
+  const dotCls = !kvRunning?"err":(live.includes("MASTER")?"ok":"warn");
+  kc.innerHTML = `<span class="dot ${dotCls}"></span>keepalived <b>${kvRunning?"active":"down"}</b>`;
+  const vc = $("chip-vip");
+  if(inst.vips&&inst.vips.length){
+    vc.style.display="flex";
+    const heldCls = (inst.vip_held&&inst.vip_held.length)?"ok":"err";
+    vc.innerHTML = `<span class="dot ${heldCls}"></span>VIP <b>${esc(inst.vips[0])}</b><span style="color:var(--t3)">${esc(inst.interface||"")} · ${esc(live)}</span>`;
+  }
+  // KPI kv
+  $("k-kv").textContent = kvRunning? (live||"ACTIVE") : "DOWN";
+  $("k-kv").style.color = !kvRunning?"var(--red)":(live.includes("MASTER")?"var(--green)":"var(--amber)");
+  $("k-kv-sub").textContent = kv.version? kv.version.replace("Keepalived ","") : "";
+  renderKV(kv, s.meta);
+}
+
+function renderKV(kv){
+  const body = $("kv-body");
+  const inst = (kv.instances||[])[0];
+  $("kv-tag").textContent = (kv.instances||[]).length+" instance(s) · "+(kv.conf&&kv.conf.path||"");
+  if(!inst){ body.innerHTML = `<div style="color:var(--t3);font-size:12.5px">${esc((kv.conf&&kv.conf.path)||"")}: tidak ditemukan / tidak ada vrrp_instance</div>`; return; }
+  const state = inst.live_state||"UNKNOWN";
+  const cls = state==="MASTER"?"master":(state.startsWith("MASTER")?"master":state==="BACKUP"?"backup":state==="DEMOTED"?"demoted":"down");
+  const rows = (kv.instances||[]).map(x=>`
+    <div class="kv-inst-row">
+      <span class="nm">${esc(x.name)}</span>
+      <span class="pill ${x.live_state==="MASTER"?"master":x.live_state.startsWith("MASTER")?"master":x.live_state==="BACKUP"?"backup":x.live_state==="DEMOTED"?"demoted":"down"}">${esc(x.live_state||"?")}</span>
+      <span class="meta">iface <b>${esc(x.interface||"—")}</b> · prio <b>${x.priority??"?"}</b> · state-conf <b>${esc(x.state||"—")}</b> · VIP <b>${esc((x.vips||[]).join(", ")||"—")}</b>${(x.vip_held&&x.vip_held.length)?` · <b style="color:var(--green)">VIP held</b>`:` · <b style="color:var(--red)">VIP not held</b>`}</span>
+    </div>`).join("");
+  body.innerHTML = `
+    <div class="kv-grid">
+      <div class="kv-cell"><div class="k">Process</div><div class="v">${kv.running?"<span style='color:var(--green)'>● active</span>":"<span style='color:var(--red)'>● down</span>"}</div></div>
+      <div class="kv-cell"><div class="k">Version</div><div class="v">${esc(kv.version||"—")}</div></div>
+      <div class="kv-cell"><div class="k">Live State</div><div class="v kv-state"><span class="pill ${cls}">${esc(state)}</span></div></div>
+      <div class="kv-cell"><div class="k">VIP / Interface</div><div class="v">${esc((inst.vips||[]).join(", ")||"—")}<br><span style="font-size:11px;color:var(--t3)">${esc(inst.interface||"")}</span></div></div>
+    </div>
+    <div class="kv-inst">${rows}</div>`;
+}
+
+async function pollMetrics(){
+  const m = await jget("/api/metrics?range=15m");
+  const pts = (m&&m.points)||[];
+  if(!pts.length) return;
+  setSeries("ch-traffic",["inbound","outbound"],["#a78bfa","#60a5fa"],pts.map(p=>[p.ts*1000,p.in_bps,p.out_bps]),{fmt:hbytes,legend:true});
+  setSeries("ch-rps",["requests/s","queued"],["#22d3ee","#fbbf24"],pts.map(p=>[p.ts*1000,p.requests_per_s,p.qcur]),{legend:true});
+  setSeries("ch-sess",["sessions"],["#34d399"],pts.map(p=>[p.ts*1000,p.scur]),{fmt:hnum});
+  setSeries("ch-health",["backends up","total"],["#34d399","#64748b"],pts.map(p=>[p.ts*1000,p.backends_up,p.backends_total]),{legend:true});
+  setSeries("ch-lat",["response","total"],["#22d3ee","#a78bfa"],pts.map(p=>[p.ts*1000,p.rtime_ms,p.ttime_ms]),{fmt:hms,legend:true});
+  setSeries("ch-err",["econ","eresp","eint"],["#f87171","#fbbf24","#fca5a5"],pts.map(p=>[p.ts*1000,p.econ_ps,p.eresp_ps,p.eint_ps]),{legend:true});
+  const last = pts[pts.length-1];
+  $("k-rps").textContent = hnum(last.requests_per_s);
+  $("k-in").textContent = hbytes(last.in_bps);
+  $("k-out").textContent = hbytes(last.out_bps);
+  $("k-scur").textContent = hnum(last.scur);
+  $("k-q").textContent = hnum(last.qcur);
+  $("k-err").textContent = last.err_per_s>0? last.err_per_s.toFixed(1) : "0";
+  $("k-err").style.color = last.err_per_s>0?"var(--red)":"var(--t1)";
+  $("k-be").textContent = `${last.backends_up}/${last.backends_total}`;
+  $("k-be").style.color = last.backends_up<last.backends_total?"var(--amber)":"var(--t1)";
+  $("k-scur-sub").textContent = `${last.servers_up}/${last.servers_total} servers up`;
+  $("k-err-sub").textContent = `econ ${last.econ_ps.toFixed(1)} · eresp ${last.eresp_ps.toFixed(1)} · eint ${last.eint_ps.toFixed(1)}`;
+}
+
+/* ---------------- live servers ---------------- */
+function statusPill(st){
+  const s = String(st||"");
+  if(/^LSNORM/.test(s)||s==="UP"||s==="READY") return `<span class="status-pill ok">● ${esc(s)}</span>`;
+  if(s==="DOWN"||s==="NOLB"||s==="TFAIL"||/^LSEM/.test(s)||/^LSMAINT/.test(s)) return `<span class="status-pill down">● ${esc(s)}</span>`;
+  if(s==="UNKNOWN"||s==="") return `<span class="status-pill idle">● ${esc(s||"UNKNOWN")}</span>`;
+  return `<span class="status-pill warn">● ${esc(s)}</span>`;
+}
+function rowClass(st){
+  const s = String(st||"");
+  if(/^LSNORM/.test(s)||s==="UP"||s==="READY") return "srv-up";
+  if(s==="DOWN"||s==="NOLB"||s==="TFAIL"||/^LSEM/.test(s)||/^LSMAINT/.test(s)) return "srv-down";
+  if(s==="UNKNOWN"||s==="") return "srv-plain";
+  return "srv-warn";
+}
+
+async function pollLive(){
+  const d = await jget("/api/live");
+  if(!d||!d.available){
+    $("srv-tbody").innerHTML = `<tr><td colspan="9" style="color:var(--t3)">${esc(d&&d.error||"no data yet — waiting for first snapshot")}</td></tr>`;
+    return;
+  }
+  const health = d.health||{};
+  let html = "";
+  const proxies = new Set([...Object.keys(d.frontends||{}), ...Object.keys(d.backends||{}), ...Object.keys(d.servers||{})]);
+  for(const px of [...proxies].sort()){
+    const fe = (d.frontends||{})[px], be = (d.backends||{})[px], srvs = (d.servers||{})[px]||[];
+    const kind = be? "backend": fe? "frontend":"section";
+    const stats = fe? `<span class="pstats">${hnum(fe.stot)} req total · scur ${hnum(fe.scur)} · qcur ${hnum(fe.qcur)}</span>`
+               : be? `<span class="pstats">${srvs.length} servers · balance ${esc(be.feat||"—")}</span>`:"";
+    html += `<tr class="pxhead"><td colspan="9">${esc(px)}<span class="pxbadge ${be?"be":""}">${kind.toUpperCase()}</span>${stats}</td></tr>`;
+    if(be||fe){
+      const b = be||fe;
+      html += `<tr class="${rowClass(b.status)}"><td class="mono">↔ ${esc(px)} (aggregate)</td>
+        <td>${statusPill(b.status)}</td>
+        <td class="checkcell">chkfail <b style="color:var(--t1)">${b.chkfail}</b> · chkdown <b style="color:var(--t1)">${b.chkdown}</b>${b.chkhttpfail?` · httpfail <b>${b.chkhttpfail}</b>`:""}</td>
+        <td>—</td><td>${hnum(b.scur)}</td><td>${hbytes(b.bin)}</td><td>${hbytes(b.bout)}</td>
+        <td>${hup(b.agob)}</td><td class="checkcell msg">${esc(b.lastcheck||"—")}</td></tr>`;
+    }
+    for(const s of srvs){
+      const h = health[s.name]||{};
+      const chk = h.check_status? `<span class="ms">${esc(h.check_status)}</span> · ${h.check_duration}ms${h.check_health?` · <b style="color:var(--t1)">${esc(h.check_health)}</b>`:""}` : (s.lastcheck?esc(s.lastcheck):"—");
+      html += `<tr class="${rowClass(s.status)}">
+        <td class="mono">${esc(s.name)}</td>
+        <td>${statusPill(s.status)}</td>
+        <td class="checkcell">${chk}${h.check_result?`<div class="msg">${esc(h.check_result)}</div>`:""}</td>
+        <td>${s.weight}</td><td>${h.conn_cur?h.conn_cur:(s.scur)}</td><td>${hbytes(s.bin)}</td><td>${hbytes(s.bout)}</td>
+        <td>${hup(s.agob)}</td>
+        <td class="checkcell msg">${esc(s.lastcheck||"—")}</td></tr>`;
+    }
+  }
+  $("srv-tbody").innerHTML = html || `<tr><td colspan="9" style="color:var(--t3)">no servers in stats socket</td></tr>`;
+}
+
+/* ---------------- config inspector ---------------- */
+async function pollConfig(){
+  const c = await jget("/api/config");
+  if(!c) return;
+  const h = c.haproxy||{};
+  let html = `<div class="cbox"><div class="t">Defaults</div>`;
+  const defs = h.defaults||{};
+  if(Object.keys(defs).length){
+    for(const [k,v] of Object.entries(defs)) html += `<div class="crow"><span>${esc(k)}</span><b>${esc(v.slice(0,3).join(" · "))}</b></div>`;
+  } else html += `<div class="crow"><span>${esc(h.path||"")}</span><b style="color:var(--t3)">not found</b></div>`;
+  html += `</div>`;
+  html += `<div class="cbox"><div class="t g">Frontends (${Object.keys(h.frontends||{}).length})</div>`;
+  for(const [name,f] of Object.entries(h.frontends||{})){
+    html += `<div class="crow"><span>${esc(name)}</span><b>${esc((f.binds||[]).slice(0,3).join(" · "))||"no bind"}</b></div>`;
+  }
+  if(!Object.keys(h.frontends||{}).length) html += `<div class="crow"><span>—</span><b style="color:var(--t3)">none</b></div>`;
+  html += `</div>`;
+  html += `<div class="cbox"><div class="t v">Backends (${Object.keys(h.backends||{}).length})</div>`;
+  for(const [name,b] of Object.entries(h.backends||{})){
+    const srv = (b.servers||[]).map(x=>x.name+(x.check?" ✓":"")).join(", ");
+    html += `<div class="crow"><span>${esc(name)} <i style="color:var(--t3)">(${esc(b.balance||"no-balance")})</i></span><b>${esc(srv)||"no servers"}</b></div>`;
+    const dc = Object.entries(b.defaults||{}).filter(([k])=>["httpchk","timeout-server","retries","default-server","option"].includes(k.replace(/[^a-z-]/gi,"")));
+    for(const [k,v] of dc) html += `<div class="crow"><span style="padding-left:12px">└ ${esc(k)}</span><b>${esc(v.slice(0,2).join(" "))}</b></div>`;
+  }
+  if(!Object.keys(h.backends||{}).length) html += `<div class="crow"><span>—</span><b style="color:var(--t3)">none</b></div>`;
+  html += `</div>`;
+  const kv = c.keepalived||{};
+  html += `<div class="cbox"><div class="t">Keepalived</div>`;
+  for(const x of (kv.instances||[])){
+    html += `<div class="crow"><span>${esc(x.name)} <i style="color:var(--t3)">${esc(x.interface)} prio ${x.priority??"?"} adv ${x.advert_int??"?"}</i></span><b>${esc((x.vips||[]).join(", "))}</b></div>`;
+  }
+  if(!(kv.instances||[]).length) html += `<div class="crow"><span>${esc((kv.conf&&kv.conf.path)||"")}</span><b style="color:var(--t3)">no vrrp_instance</b></div>`;
+  html += `</div>`;
+  $("cfg-body").innerHTML = html;
+}
+
+/* ---------------- logs (SSE) ---------------- */
+const logbox = $("logbox");
+function logClass(line){
+  const l = line.toLowerCase();
+  if(/crit|alert|fatal|emerg|severe/.test(l)) return "crit";
+  if(/\berr\b|error|fail|failed|refused|timeout|reset|closed|disconnect|lost|died|unresponsive/.test(l)) return "err";
+  if(/warn|warning|slow|limit|threshold|demoted|backup|fault/.test(l)) return "warn";
+  if(/master|switching|took|became|is up|passed|success|ok\b|recovered|restored|enabled/.test(l)) return "ok";
+  if(/notice|info|received|transmit|state|vrrp|garp/.test(l)) return "info";
+  return "dim";
+}
+function appendLog(line){
+  if(logFilter && !line.toLowerCase().includes(logFilter)) return;
+  const div = document.createElement("div");
+  div.className = "ln "+logClass(line);
+  div.textContent = line;
+  const nearBottom = logbox.scrollHeight - logbox.scrollTop - logbox.clientHeight < 80;
+  logbox.appendChild(div);
+  while(logbox.children.length > MAX_LOG_LINES) logbox.removeChild(logbox.firstChild);
+  if(nearBottom && !logPaused) logbox.scrollTop = logbox.scrollHeight;
+  bumpCount();
+}
+function bumpCount(){
+  const n = logbox.children.length;
+  $("n-"+currentSource).textContent = n>=MAX_LOG_LINES? MAX_LOG_LINES+"+":n;
+}
+async function loadLogHistory(){
+  const r = await jget(`/api/logs?source=${currentSource}&lines=250`);
+  if(!r) return;
+  logbox.innerHTML = "";
+  for(const line of (r.lines||[])) appendLog(line);
+  logbox.scrollTop = logbox.scrollHeight;
+  $("logmeta").innerHTML = `<span>source: ${esc(r.info.target||r.info.kind||"—")}</span><span>${(r.lines||[]).length} lines</span>`;
+  $("log-src-tag").textContent = r.info.kind==="journal"? "journalctl": r.info.kind==="file"? "file tail":"live stream";
+}
+function openStream(){
+  const es = new EventSource(`/api/logs/stream?source=${currentSource}`);
+  es.onmessage = e => {
+    let d; try{ d = JSON.parse(e.data);}catch(_){ return; }
+    if(d.type==="line") appendLog(d.line);
+  };
+  es.onerror = () => { es.close(); setTimeout(openStream, 3000); };
+  return es;
+}
+let stream = openStream();
+document.querySelectorAll(".logtab").forEach(t=>t.addEventListener("click",()=>{
+  document.querySelectorAll(".logtab").forEach(x=>x.classList.remove("active"));
+  t.classList.add("active");
+  currentSource = t.dataset.src;
+  logbox.innerHTML=""; loadLogHistory();
+  if(stream) stream.close();
+  stream = openStream();
+}));
+$("log-filter").addEventListener("input", e=>{
+  logFilter = e.target.value.trim();
+  [...logbox.children].forEach(el=>{
+    el.style.display = (!logFilter || el.textContent.toLowerCase().includes(logFilter))?"":"none";
+  });
+});
+$("btn-pause").addEventListener("click", ()=>{
+  logPaused = !logPaused;
+  $("btn-pause").textContent = logPaused?"PAUSED":"LIVE";
+  $("btn-pause").classList.toggle("live", !logPaused);
+  if(!logPaused) logbox.scrollTop = logbox.scrollHeight;
+});
+
+/* ---------------- boot ---------------- */
+async function tickAll(){ await Promise.all([pollStatus(), pollMetrics(), pollLive()]); }
+tickAll();
+pollConfig();
+loadLogHistory();
+setInterval(tickAll, 5000);
+setInterval(pollConfig, 60000);
+</script>
+</body>
+</html>
