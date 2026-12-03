@@ -160,6 +160,7 @@ details.cfg summary:hover{color:var(--t2)}
 .crow{display:flex;justify-content:space-between;gap:10px;font-size:12px;padding:3.5px 0;color:var(--t2);font-variant-numeric:tabular-nums}
 .crow b{color:var(--t1);font-weight:600;text-align:right;word-break:break-all}
 footer{margin-top:26px;text-align:center;color:var(--t3);font-size:11px;letter-spacing:.4px}
+.err-banner{display:none;margin:0 0 14px;padding:10px 14px;border:1px solid rgba(248,113,113,.35);background:rgba(248,113,113,.08);border-radius:10px;color:#fca5a5;font-size:12.5px;line-height:1.5}
 @media(max-width:1200px){.kpis{grid-template-columns:repeat(4,1fr)}.g3{grid-template-columns:1fr}.g2{grid-template-columns:1fr}.cgrid{grid-template-columns:1fr}}
 </style>
 </head>
@@ -170,7 +171,7 @@ footer{margin-top:26px;text-align:center;color:var(--t3);font-size:11px;letter-s
 <header>
   <div class="logo">
     <div class="mark">⌁</div>
-    <div>HA-COMMAND<small>haproxy · keepalived console</small></div>
+    <div>KeephaView<small>haproxy · keepalived console</small></div>
   </div>
   <div class="chip" id="chip-host"><span class="dot off"></span><b>host</b></div>
   <div class="chip vip-chip" id="chip-vip" style="display:none"><span class="dot off"></span><b>VIP</b></div>
@@ -252,6 +253,28 @@ let logFilter = "";
 const MAX_LOG_LINES = 600;
 
 /* ---------------- helpers ---------------- */
+function showBanner(msg, sticky){
+  if(!msg){ const b=$("err-banner"); if(b) b.style.display="none"; return; }
+  let b = $("err-banner");
+  if(!b){
+    b = document.createElement("div");
+    b.id = "err-banner";
+    b.className = "err-banner";
+    document.querySelector(".wrap").prepend(b);
+  }
+  b.textContent = "⚠ " + msg;
+  b.style.display = "block";
+  if(!sticky) clearTimeout(b._t);
+  b._t = setTimeout(()=>{ if(!b._sticky) b.style.display="none"; }, 15000);
+  if(sticky) b._sticky = true;
+}
+window.addEventListener("error", e=>{ showBanner("JS error: " + e.message + " (line " + e.lineno + ")"); });
+window.addEventListener("unhandledrejection", e=>{ showBanner("JS error: " + (e.reason && e.reason.message || e.reason)); });
+let apiDown = false;
+function markApi(ok, what){
+  if(!ok && !apiDown){ apiDown = true; showBanner("API tidak terjangkau (" + what + ") — service keephaview jalan? cek: systemctl status keephaview", true); }
+  if(ok && apiDown){ apiDown = false; showBanner(null); }
+}
 function hbytes(bps){
   if(bps==null||isNaN(bps)) return "—";
   if(bps<1024) return bps.toFixed(0)+" B/s";
@@ -283,10 +306,13 @@ const AXIS = {
   splitLine:{show:false}
 };
 function mkChart(id){
+  if(typeof echarts === "undefined") return null;
   const el = $(id);
-  const c = echarts.init(el,null,{renderer:"canvas"});
-  charts[id]=c;
-  return c;
+  try{
+    const c = echarts.init(el,null,{renderer:"canvas"});
+    charts[id]=c;
+    return c;
+  }catch(e){ console.warn("chart init failed:", id, e); return null; }
 }
 const baseOpt = (yFmt)=>({
   backgroundColor:"transparent",
@@ -319,17 +345,27 @@ function setSeries(chartId, names, colors, pts, opt={}){
 Object.keys(["ch-traffic","ch-rps","ch-sess","ch-health","ch-lat","ch-err"]).forEach(id=>{
   mkChart(id);
 });
-window.addEventListener("resize",()=>Object.values(charts).forEach(c=>c.resize()));
+if(!Object.keys(charts).length){
+  showBanner("ECharts gagal dimuat dari /vendor/echarts.min.js (file hilang / diblok browser) — grafik nonaktif, panel lain tetap jalan.");
+}
+window.addEventListener("resize",()=>Object.values(charts).forEach(c=>c&&c.resize()));
 
 /* ---------------- header clock ---------------- */
 setInterval(()=>{ $("clock").textContent = new Date().toLocaleString("en-ID",{hour12:false}); },1000);
 
 /* ---------------- API polling ---------------- */
 async function jget(url){
-  try{ const r = await fetch(url); return await r.json(); }catch(e){ return null; }
+  try{
+    const r = await fetch(url, {cache:"no-store"});
+    const j = await r.json().catch(()=>null);
+    markApi(!!j, url.split("?")[0]);
+    if(!j && !r.ok) markApi(false, url.split("?")[0] + " HTTP " + r.status);
+    return j;
+  }catch(e){ markApi(false, url.split("?")[0]); return null; }
 }
 
 async function pollStatus(){
+  try{
   const s = await jget("/api/status"); if(!s) return;
   const h = s.host||{}, ha = s.haproxy||{}, kv = s.keepalived||{};
   // host chip
@@ -345,7 +381,7 @@ async function pollStatus(){
   const kc = $("chip-kv");
   kc.style.display="flex";
   const live = inst.live_state||"";
-  const dotCls = !kvRunning?"err":(live.includes("MASTER")?"ok":"warn");
+  const dotCls = !kvRunning?"err":(String(live).includes("MASTER")?"ok":"warn");
   kc.innerHTML = `<span class="dot ${dotCls}"></span>keepalived <b>${kvRunning?"active":"down"}</b>`;
   const vc = $("chip-vip");
   if(inst.vips&&inst.vips.length){
@@ -355,9 +391,10 @@ async function pollStatus(){
   }
   // KPI kv
   $("k-kv").textContent = kvRunning? (live||"ACTIVE") : "DOWN";
-  $("k-kv").style.color = !kvRunning?"var(--red)":(live.includes("MASTER")?"var(--green)":"var(--amber)");
+  $("k-kv").style.color = !kvRunning?"var(--red)":(String(live).includes("MASTER")?"var(--green)":"var(--amber)");
   $("k-kv-sub").textContent = kv.version? kv.version.replace("Keepalived ","") : "";
   renderKV(kv, s.meta);
+  }catch(e){ showBanner("status: " + e.message); console.error("pollStatus", e); }
 }
 
 function renderKV(kv){
@@ -384,9 +421,13 @@ function renderKV(kv){
 }
 
 async function pollMetrics(){
+  try{
   const m = await jget("/api/metrics?range=15m");
   const pts = (m&&m.points)||[];
-  if(!pts.length) return;
+  if(!pts.length){
+    $("k-rps").textContent = (m&&m.error) ? "ERR" : "…";
+    return;
+  }
   setSeries("ch-traffic",["inbound","outbound"],["#a78bfa","#60a5fa"],pts.map(p=>[p.ts*1000,p.in_bps,p.out_bps]),{fmt:hbytes,legend:true});
   setSeries("ch-rps",["requests/s","queued"],["#22d3ee","#fbbf24"],pts.map(p=>[p.ts*1000,p.requests_per_s,p.qcur]),{legend:true});
   setSeries("ch-sess",["sessions"],["#34d399"],pts.map(p=>[p.ts*1000,p.scur]),{fmt:hnum});
@@ -405,6 +446,7 @@ async function pollMetrics(){
   $("k-be").style.color = last.backends_up<last.backends_total?"var(--amber)":"var(--t1)";
   $("k-scur-sub").textContent = `${last.servers_up}/${last.servers_total} servers up`;
   $("k-err-sub").textContent = `econ ${last.econ_ps.toFixed(1)} · eresp ${last.eresp_ps.toFixed(1)} · eint ${last.eint_ps.toFixed(1)}`;
+  }catch(e){ showBanner("metrics: " + e.message); console.error("pollMetrics", e); }
 }
 
 /* ---------------- live servers ---------------- */
@@ -424,6 +466,7 @@ function rowClass(st){
 }
 
 async function pollLive(){
+  try{
   const d = await jget("/api/live");
   if(!d||!d.available){
     $("srv-tbody").innerHTML = `<tr><td colspan="9" style="color:var(--t3)">${esc(d&&d.error||"no data yet — waiting for first snapshot")}</td></tr>`;
@@ -459,10 +502,12 @@ async function pollLive(){
     }
   }
   $("srv-tbody").innerHTML = html || `<tr><td colspan="9" style="color:var(--t3)">no servers in stats socket</td></tr>`;
+  }catch(e){ showBanner("live: " + e.message); console.error("pollLive", e); }
 }
 
 /* ---------------- config inspector ---------------- */
 async function pollConfig(){
+  try{
   const c = await jget("/api/config");
   if(!c) return;
   const h = c.haproxy||{};
@@ -495,6 +540,7 @@ async function pollConfig(){
   if(!(kv.instances||[]).length) html += `<div class="crow"><span>${esc((kv.conf&&kv.conf.path)||"")}</span><b style="color:var(--t3)">no vrrp_instance</b></div>`;
   html += `</div>`;
   $("cfg-body").innerHTML = html;
+  }catch(e){ showBanner("config: " + e.message); console.error("pollConfig", e); }
 }
 
 /* ---------------- logs (SSE) ---------------- */
@@ -524,13 +570,15 @@ function bumpCount(){
   $("n-"+currentSource).textContent = n>=MAX_LOG_LINES? MAX_LOG_LINES+"+":n;
 }
 async function loadLogHistory(){
+  try{
   const r = await jget(`/api/logs?source=${currentSource}&lines=250`);
   if(!r) return;
   logbox.innerHTML = "";
   for(const line of (r.lines||[])) appendLog(line);
   logbox.scrollTop = logbox.scrollHeight;
-  $("logmeta").innerHTML = `<span>source: ${esc(r.info.target||r.info.kind||"—")}</span><span>${(r.lines||[]).length} lines</span>`;
+  $("logmeta").innerHTML = `<span>source: ${esc(r.info.target||r.info.kind||"—")}</span><span>${(r.lines||[]).length} lines</span>${r.info.err?`<span style="color:var(--amber)">${esc(r.info.err)}</span>`:""}`;
   $("log-src-tag").textContent = r.info.kind==="journal"? "journalctl": r.info.kind==="file"? "file tail":"live stream";
+  }catch(e){ showBanner("logs: " + e.message); console.error("loadLogHistory", e); }
 }
 function openStream(){
   const es = new EventSource(`/api/logs/stream?source=${currentSource}`);
@@ -564,10 +612,10 @@ $("btn-pause").addEventListener("click", ()=>{
 });
 
 /* ---------------- boot ---------------- */
-async function tickAll(){ await Promise.all([pollStatus(), pollMetrics(), pollLive()]); }
+async function tickAll(){ try{ await Promise.all([pollStatus(), pollMetrics(), pollLive()]); }catch(e){ console.error("tickAll", e); } }
 tickAll();
-pollConfig();
-loadLogHistory();
+pollConfig().catch(e=>console.error(e));
+loadLogHistory().catch(e=>console.error(e));
 setInterval(tickAll, 5000);
 setInterval(pollConfig, 60000);
 </script>

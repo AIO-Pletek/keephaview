@@ -513,8 +513,16 @@ class LogHub:
             return []
         if src["kind"] == "file" and src["target"] and os.path.exists(src["target"]):
             try:
-                with open(src["target"], errors="replace") as f:
-                    return f.readlines()[-n:]
+                # tail-read: cap at 8MB so huge log files don't stall the request
+                size = os.path.getsize(src["target"])
+                cap = 8 * 1024 * 1024
+                with open(src["target"], "rb") as f:
+                    if size > cap:
+                        f.seek(size - cap)
+                        f.readline()
+                    data = f.read()
+                lines = data.decode("utf-8", "replace").splitlines()
+                return lines[-n:]
             except Exception:
                 pass
         return list(src["buf"])[-n:]
